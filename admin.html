@@ -170,7 +170,6 @@
         flex-wrap: wrap;
       }
 
-      input[type="file"],
       input[type="text"] {
         width: 100%;
         background: rgba(7, 12, 24, 0.85);
@@ -185,6 +184,45 @@
       input[type="file"]:focus {
         border-color: rgba(94, 211, 255, 0.6);
         box-shadow: 0 0 0 3px rgba(94, 211, 255, 0.16);
+      }
+
+      .file-input-hidden {
+        position: absolute;
+        opacity: 0;
+        width: 0;
+        height: 0;
+        pointer-events: none;
+      }
+
+      .file-picker {
+        flex: 1;
+        min-width: 280px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        border: 1px solid var(--line);
+        background: rgba(255, 255, 255, 0.02);
+        border-radius: 12px;
+        padding: 8px;
+      }
+
+      .file-btn {
+        border: 1px solid rgba(94, 211, 255, 0.5);
+        background: linear-gradient(135deg, #5ed3ff, #4f8cff);
+        color: #031225;
+        font-weight: 800;
+        border-radius: 10px;
+        padding: 10px 14px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .file-name {
+        font-size: 13px;
+        color: var(--muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       button {
@@ -332,7 +370,11 @@
             <p class="section-sub">Upload PDF/TXT and index into Chroma vector store.</p>
 
             <div class="row">
-              <input id="file" type="file" accept=".pdf,.txt" />
+              <input id="file" class="file-input-hidden" type="file" accept=".pdf,.txt" />
+              <div class="file-picker">
+                <label for="file" class="file-btn">Choose Document</label>
+                <span id="fileName" class="file-name">No file selected (.pdf or .txt)</span>
+              </div>
               <button id="upload">Upload & Index</button>
             </div>
             <div id="status" class="status">System ready.</div>
@@ -362,6 +404,7 @@
     <script>
       const fileEl = document.getElementById("file");
       const uploadBtn = document.getElementById("upload");
+      const fileNameEl = document.getElementById("fileName");
       const statusEl = document.getElementById("status");
       const questionEl = document.getElementById("question");
       const askBtn = document.getElementById("askBtn");
@@ -497,6 +540,10 @@
       }
 
       uploadBtn.addEventListener("click", upload);
+      fileEl.addEventListener("change", () => {
+        const file = fileEl.files && fileEl.files[0];
+        fileNameEl.textContent = file ? file.name : "No file selected (.pdf or .txt)";
+      });
       askBtn.addEventListener("click", ask);
       refreshDocsBtn.addEventListener("click", loadDocuments);
       questionEl.addEventListener("keydown", (e) => {

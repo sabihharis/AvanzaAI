@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -19,7 +20,9 @@ CHUNK_SIZE = 400
 CHUNK_OVERLAP = 80
 TOP_K = 5
 FETCH_K = 12
+MAX_CONTEXT_DOCS = 3
 SNIPPET_CHARS = 500
+MAX_ANSWER_CHARS = 1200
 
 
 def _rag_provider() -> str:
@@ -104,6 +107,25 @@ def _split_documents(docs):
     return splitter.split_documents(docs)
 
 
+def _tokenize(text: str) -> set[str]:
+    return set(re.findall(r"[a-zA-Z0-9]{3,}", (text or "").lower()))
+
+
+def _chunk_relevance_score(query: str, text: str) -> int:
+    q_tokens = _tokenize(query)
+    if not q_tokens:
+        return 0
+    t_tokens = _tokenize(text)
+    return len(q_tokens.intersection(t_tokens))
+
+
+def _trim_answer(text: str) -> str:
+    text = (text or "").strip()
+    if len(text) <= MAX_ANSWER_CHARS:
+        return text
+    return text[:MAX_ANSWER_CHARS].rstrip() + "…"
+
+
 def process_document(file_path: str) -> Dict[str, Any]:
     """
     Load a PDF/TXT, attach required metadata, chunk, embed, store in Chroma, persist.
@@ -153,6 +175,11 @@ def ask_question(query: str) -> Dict[str, Any]:
         search_kwargs={"k": TOP_K, "fetch_k": FETCH_K, "lambda_mult": 0.4},
     )
     docs = retriever.invoke(query)
+    docs = sorted(
+        docs,
+        key=lambda d: _chunk_relevance_score(query, d.page_content or ""),
+        reverse=True,
+    )[:MAX_CONTEXT_DOCS]
 
     sources = sorted(
         {str(d.metadata.get("source", "")).strip() for d in docs if d.metadata.get("source")}
@@ -174,7 +201,7 @@ def ask_question(query: str) -> Dict[str, Any]:
         "Keep the answer concise and factual.\n"
         "Do not copy large chunks verbatim.\n\n"
         "Output format:\n"
-        "1) Answer: <2-5 short sentences>\n"
+        "1) Answer: <1-3 short sentences, max 80 words>\n"
         "2) Evidence:\n"
         "   - <bullet 1>\n"
         "   - <bullet 2>\n"
@@ -189,7 +216,7 @@ def ask_question(query: str) -> Dict[str, Any]:
     try:
         llm = _get_llm()
         resp = llm.invoke(prompt)
-        answer_text = getattr(resp, "content", str(resp)).strip()
+        answer_text = _trim_answer(getattr(resp, "content", str(resp)))
     except Exception:
         if not context_blocks:
             answer_text = "I don't know based on the provided documents."
