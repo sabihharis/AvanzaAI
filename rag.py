@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Dict, List
 
-from langchain_community.document_loaders import PyPDFLoader, TextLoader
+from langchain_community.document_loaders import Docx2txtLoader, PyPDFLoader, TextLoader
 from langchain_community.vectorstores import Chroma
 from langchain_ollama import ChatOllama, OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -30,6 +31,20 @@ def _rag_provider() -> str:
     return os.getenv("RAG_PROVIDER", "ollama").strip().lower()
 
 
+def _collection_name() -> str:
+    provider = os.getenv("EMBEDDING_PROVIDER", "").strip().lower()
+    if not provider:
+        provider = "openai" if _rag_provider() == "openai" else "ollama"
+    model = (
+        os.getenv("FASTEMBED_MODEL")
+        or os.getenv("OLLAMA_EMBED_MODEL")
+        or os.getenv("OPENAI_EMBED_MODEL")
+        or "default"
+    )
+    safe_model = re.sub(r"[^a-zA-Z0-9_]+", "_", model.lower()).strip("_")
+    return f"{CHROMA_COLLECTION}_{provider}_{safe_model}"[:63]
+
+
 def _get_embeddings():
     provider = os.getenv("EMBEDDING_PROVIDER", "").strip().lower()
     if not provider:
@@ -44,7 +59,10 @@ def _get_embeddings():
         from langchain_community.embeddings import FastEmbedEmbeddings
 
         model = os.getenv("FASTEMBED_MODEL", "BAAI/bge-small-en-v1.5")
-        return FastEmbedEmbeddings(model_name=model)
+        # Keep cache in project/db so temp-folder cleanup doesn't break runtime.
+        cache_dir = Path(os.getenv("FASTEMBED_CACHE_PATH", str(DB_DIR / "fastembed_cache")))
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        return FastEmbedEmbeddings(model_name=model, cache_dir=str(cache_dir))
 
     # Local embeddings via Ollama.
     model = os.getenv("OLLAMA_EMBED_MODEL", "nomic-embed-text")
@@ -77,7 +95,7 @@ def _get_vectorstore() -> Chroma:
 
     embeddings = _get_embeddings()
     return Chroma(
-        collection_name=CHROMA_COLLECTION,
+        collection_name=_collection_name(),
         persist_directory=str(DB_DIR),
         embedding_function=embeddings,
     )
@@ -92,10 +110,12 @@ def _load_documents(file_path: Path):
     suffix = file_path.suffix.lower()
     if suffix == ".pdf":
         loader = PyPDFLoader(str(file_path))
+    elif suffix == ".docx":
+        loader = Docx2txtLoader(str(file_path))
     elif suffix == ".txt":
         loader = TextLoader(str(file_path), encoding="utf-8")
     else:
-        raise ValueError("Only PDF and TXT files are supported.")
+        raise ValueError("Only PDF, DOCX, and TXT files are supported.")
     return loader.load()
 
 
@@ -105,6 +125,13 @@ def _split_documents(docs):
         chunk_overlap=CHUNK_OVERLAP,
     )
     return splitter.split_documents(docs)
+
+
+def _reset_vector_db() -> None:
+    # Recreate vector DB when embedding dimension/model family changes.
+    if DB_DIR.exists():
+        shutil.rmtree(DB_DIR, ignore_errors=True)
+    DB_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def _tokenize(text: str) -> set[str]:
@@ -124,6 +151,36 @@ def _trim_answer(text: str) -> str:
     if len(text) <= MAX_ANSWER_CHARS:
         return text
     return text[:MAX_ANSWER_CHARS].rstrip() + "…"
+
+
+def _clean_chunk_text(text: str) -> str:
+    lines = (text or "").replace("\u0000", "").splitlines()
+    cleaned: List[str] = []
+    for line in lines:
+        s = line.strip()
+        if not s:
+            continue
+        lower = s.lower()
+        if "all rights reserved" in lower or s.startswith("©"):
+            continue
+        if s.startswith("---"):
+            continue
+        # Drop footer-like lines such as "| 8" / page markers.
+        if re.fullmatch(r"[| ]*\d+[| ]*", s):
+            continue
+        # Remove markdown markers for cleaner fallback output.
+        s = re.sub(r"^#{1,6}\s*", "", s)
+        s = re.sub(r"^\*\s*", "", s)
+        s = s.replace("**", "")
+        cleaned.append(s)
+    return re.sub(r"\s+", " ", " ".join(cleaned)).strip()
+
+
+def _format_fallback_answer(snippets: List[str]) -> str:
+    bullets = "\n".join(f"- {s}" for s in snippets if s)
+    if not bullets:
+        return "I don't know based on the provided documents."
+    return f"Answer:\n{snippets[0]}\n\nEvidence:\n{bullets}"
 
 
 def process_document(file_path: str) -> Dict[str, Any]:
@@ -155,7 +212,29 @@ def process_document(file_path: str) -> Dict[str, Any]:
         pass
 
     ids = [f"{filename}::chunk::{i}" for i in range(len(chunks))]
-    vectorstore.add_documents(chunks, ids=ids)
+    try:
+        vectorstore.add_documents(chunks, ids=ids)
+    except Exception as e:
+        msg = str(e)
+        # Recover from corrupted/missing fastembed model cache and retry once.
+        if "model_optimized.onnx" in msg or "NO_SUCHFILE" in msg:
+            cache_dir = Path(os.getenv("FASTEMBED_CACHE_PATH", str(DB_DIR / "fastembed_cache")))
+            if cache_dir.exists():
+                for p in cache_dir.glob("**/*"):
+                    if p.is_file():
+                        try:
+                            p.unlink()
+                        except Exception:
+                            pass
+            # Recreate embedding/vector store after cache cleanup and retry.
+            vectorstore = _get_vectorstore()
+            vectorstore.add_documents(chunks, ids=ids)
+        elif "dimension" in msg and "got" in msg and "expecting embedding" in msg:
+            _reset_vector_db()
+            vectorstore = _get_vectorstore()
+            vectorstore.add_documents(chunks, ids=ids)
+        else:
+            raise
     vectorstore.persist()
 
     return {"filename": filename, "chunks_indexed": len(chunks)}
@@ -186,12 +265,14 @@ def ask_question(query: str) -> Dict[str, Any]:
     )
 
     context_blocks: List[str] = []
+    fallback_snippets: List[str] = []
     for i, d in enumerate(docs, start=1):
-        src = d.metadata.get("source", "unknown")
-        text = (d.page_content or "").strip().replace("\u0000", "")
+        text = _clean_chunk_text(d.page_content or "")
         if len(text) > SNIPPET_CHARS:
             text = text[:SNIPPET_CHARS].rstrip() + "…"
-        context_blocks.append(f"[{i}] Source: {src}\n{text}")
+        if text:
+            context_blocks.append(f"Excerpt {i}: {text}")
+            fallback_snippets.append(text)
 
     context = "\n\n".join(context_blocks) if context_blocks else "No relevant context found."
 
@@ -218,13 +299,10 @@ def ask_question(query: str) -> Dict[str, Any]:
         resp = llm.invoke(prompt)
         answer_text = _trim_answer(getattr(resp, "content", str(resp)))
     except Exception:
-        if not context_blocks:
+        if not fallback_snippets:
             answer_text = "I don't know based on the provided documents."
         else:
-            answer_text = (
-                "Local LLM unavailable. Returning best matching evidence.\n\n"
-                + "\n\n".join(context_blocks[:3])
-            ).strip()
+            answer_text = _format_fallback_answer(fallback_snippets[:3]).strip()
 
     # Ensure sources are always present in the API response (even if model forgot).
     return {"answer": answer_text, "sources": sources}

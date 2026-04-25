@@ -42,8 +42,8 @@ async def upload(file: UploadFile = File(...)) -> Dict[str, Any]:
 
     filename = _safe_filename(file.filename)
     ext = Path(filename).suffix.lower()
-    if ext not in {".pdf", ".txt"}:
-        raise HTTPException(status_code=400, detail="Only PDF and TXT files are supported.")
+    if ext not in {".pdf", ".docx", ".txt"}:
+        raise HTTPException(status_code=400, detail="Only PDF, DOCX, and TXT files are supported.")
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     dest_path = DATA_DIR / filename
