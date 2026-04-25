@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: nimbusrag-admin
+    env: docker
+    plan: starter
+    autoDeploy: true
+    healthCheckPath: /documents
+    envVars:
+      - key: RAG_PROVIDER
+        value: groq
+      - key: GROQ_CHAT_MODEL
+        value: llama-3.1-8b-instant
+      - key: EMBEDDING_PROVIDER
+        value: fastembed
+      - key: FASTEMBED_MODEL
+        value: BAAI/bge-small-en-v1.5
+      - key: DATA_DIR
+        value: /app/db/data
+      - key: DB_DIR
+        value: /app/db/chroma
+      - key: GROQ_API_KEY
+        sync: false
+    disk:
+      name: nimbusrag-disk
+      mountPath: /app/db
+      sizeGB: 2
