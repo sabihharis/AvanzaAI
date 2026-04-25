@@ -504,7 +504,7 @@
 
           askCount += 1;
           statAsks.textContent = String(askCount);
-          setAnswer(`${data.answer || ""}\n\nSources: ${(data.sources || []).join(", ") || "none"}`, "ok");
+          setAnswer(`${data.answer || ""}`, "ok");
         } catch (e) {
           setAnswer(`Ask error.\n\n${e && e.message ? e.message : String(e)}`, "error");
         } finally {

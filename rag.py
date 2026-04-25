@@ -260,10 +260,6 @@ def ask_question(query: str) -> Dict[str, Any]:
         reverse=True,
     )[:MAX_CONTEXT_DOCS]
 
-    sources = sorted(
-        {str(d.metadata.get("source", "")).strip() for d in docs if d.metadata.get("source")}
-    )
-
     context_blocks: List[str] = []
     fallback_snippets: List[str] = []
     for i, d in enumerate(docs, start=1):
@@ -285,11 +281,9 @@ def ask_question(query: str) -> Dict[str, Any]:
         "1) Answer: <1-3 short sentences, max 80 words>\n"
         "2) Evidence:\n"
         "   - <bullet 1>\n"
-        "   - <bullet 2>\n"
-        "3) Sources: <comma-separated filenames>\n\n"
+        "   - <bullet 2>\n\n"
         f"Question:\n{query}\n\n"
         f"Context:\n{context}\n\n"
-        f"Allowed sources: {', '.join(sources) if sources else 'none'}\n"
     )
 
     # Prefer an LLM answer, but allow an extractive fallback so the system works
@@ -304,6 +298,6 @@ def ask_question(query: str) -> Dict[str, Any]:
         else:
             answer_text = _format_fallback_answer(fallback_snippets[:3]).strip()
 
-    # Ensure sources are always present in the API response (even if model forgot).
-    return {"answer": answer_text, "sources": sources}
+    # Sources intentionally hidden from final response output.
+    return {"answer": answer_text, "sources": []}
 
