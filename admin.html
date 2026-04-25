@@ -111,6 +111,10 @@
         gap: 12px;
       }
 
+      .stats-compact {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
       .stat {
         background: rgba(255, 255, 255, 0.02);
         border: 1px solid var(--line);
@@ -155,7 +159,8 @@
         flex-wrap: wrap;
       }
 
-      input[type="text"] {
+      input[type="text"],
+      input[type="password"] {
         width: 100%;
         background: rgba(7, 12, 24, 0.85);
         border: 1px solid var(--line);
@@ -166,6 +171,7 @@
       }
 
       input[type="text"]:focus,
+      input[type="password"]:focus,
       input[type="file"]:focus {
         border-color: rgba(169, 37, 112, 0.75);
         box-shadow: 0 0 0 3px rgba(169, 37, 112, 0.22);
@@ -309,39 +315,34 @@
             <div style="font-size: 12px; color: var(--muted); font-weight: 500">Admin Workspace</div>
           </div>
         </div>
-        <div></div>
+        <div class="row" style="gap: 8px">
+          <span id="roleBadge" class="badge" style="display: none"></span>
+          <button id="logoutBtn" class="secondary" style="display: none">Logout</button>
+        </div>
       </header>
 
       <main class="wrap">
-        <section class="hero">
-          <div>
-            <h1>KnowledgeVault Dashboard</h1>
+        <section id="loginSection" class="grid" style="margin-top: 14px">
+          <div class="card" style="max-width: 520px; margin: 0 auto">
+            <h2 class="section-title">Login to KnowledgeVault</h2>
+            <p class="section-sub">Use your role credentials to access the correct workspace.</p>
+            <div class="row">
+              <input id="username" type="text" placeholder="Username" />
+            </div>
+            <div class="row" style="margin-top: 10px">
+              <input id="password" type="password" placeholder="Password" />
+            </div>
+            <div class="row" style="margin-top: 12px">
+              <button id="loginBtn">Login</button>
+            </div>
+            <div id="loginStatus" class="status">Welcome! Please login as admin or client.</div>
           </div>
         </section>
 
-        <section class="stats" aria-label="overview stats">
-          <div class="stat">
-            <div class="label">Indexed Documents</div>
-            <div id="statDocs" class="value">0</div>
-          </div>
-          <div class="stat">
-            <div class="label">Last Upload Chunks</div>
-            <div id="statChunks" class="value">0</div>
-          </div>
-          <div class="stat">
-            <div class="label">Ask Requests</div>
-            <div id="statAsks" class="value">0</div>
-          </div>
-          <div class="stat">
-            <div class="label">Environment</div>
-            <div class="value" style="font-size: 16px; margin-top: 12px">Local / Dev</div>
-          </div>
-        </section>
-
-        <section class="grid" style="margin-top: 14px">
+        <section id="adminSection" class="grid" style="margin-top: 14px; display: none">
           <div class="card left">
-            <h2 class="section-title">Document Ingestion</h2>
-            <p class="section-sub">Upload PDF/DOCX/TXT and index into Chroma vector store.</p>
+            <h2 class="section-title">Admin Upload Console</h2>
+            <p class="section-sub">Upload PDF/DOCX/TXT documents and index into Chroma vector store.</p>
 
             <div class="row">
               <input id="file" class="file-input-hidden" type="file" accept=".pdf,.docx,.txt" />
@@ -351,15 +352,22 @@
               </div>
               <button id="upload">Upload & Index</button>
             </div>
-            <div id="status" class="status">Welcome! Upload a document to get started.</div>
+            <div id="status" class="status">Welcome Admin! Upload a document to get started.</div>
 
-            <h2 class="section-title" style="margin-top: 16px">RAG Query</h2>
-            <p class="section-sub">Ask a question and get answer with source citations.</p>
-            <div class="row">
-              <input id="question" type="text" placeholder="Ask a question (e.g., How many annual leave days?)" />
-              <button id="askBtn">Ask</button>
+            <div class="stats" aria-label="admin stats" style="margin-top: 12px">
+              <div class="stat">
+                <div class="label">Indexed Documents</div>
+                <div id="statDocs" class="value">0</div>
+              </div>
+              <div class="stat">
+                <div class="label">Last Upload Chunks</div>
+                <div id="statChunks" class="value">0</div>
+              </div>
+              <div class="stat">
+                <div class="label">Role</div>
+                <div class="value" style="font-size: 16px; margin-top: 12px">Admin</div>
+              </div>
             </div>
-            <div id="answerBox" class="status">Answer will appear here.</div>
           </div>
 
           <div class="card right">
@@ -371,10 +379,40 @@
             <ul id="docList" class="doc-list"></ul>
           </div>
         </section>
+
+        <section id="clientSection" class="grid" style="margin-top: 14px; display: none">
+          <div class="card">
+            <h2 class="section-title">Client Query Console</h2>
+            <p class="section-sub">Ask questions against indexed company knowledge.</p>
+            <div class="row">
+              <input id="question" type="text" placeholder="Ask a question (e.g., How many annual leave days?)" />
+              <button id="askBtn">Ask</button>
+            </div>
+            <div id="answerBox" class="status">Your answer will appear here.</div>
+
+            <div class="stats stats-compact" aria-label="client stats" style="margin-top: 12px">
+              <div class="stat">
+                <div class="label">Ask Requests</div>
+                <div id="statAsks" class="value">0</div>
+              </div>
+              <div class="stat">
+                <div class="label">Role</div>
+                <div class="value" style="font-size: 16px; margin-top: 12px">Client</div>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
 
     <script>
+      // Hardcoded role credentials as requested.
+      const CREDENTIALS = {
+        admin: { username: "admin", password: "admin123" },
+        client: { username: "client", password: "client123" },
+      };
+
+      let currentRole = null;
       const fileEl = document.getElementById("file");
       const uploadBtn = document.getElementById("upload");
       const fileNameEl = document.getElementById("fileName");
@@ -387,8 +425,23 @@
       const statDocs = document.getElementById("statDocs");
       const statChunks = document.getElementById("statChunks");
       const statAsks = document.getElementById("statAsks");
+      const loginSection = document.getElementById("loginSection");
+      const adminSection = document.getElementById("adminSection");
+      const clientSection = document.getElementById("clientSection");
+      const roleBadge = document.getElementById("roleBadge");
+      const logoutBtn = document.getElementById("logoutBtn");
+      const loginBtn = document.getElementById("loginBtn");
+      const usernameEl = document.getElementById("username");
+      const passwordEl = document.getElementById("password");
+      const loginStatusEl = document.getElementById("loginStatus");
 
       let askCount = 0;
+
+      function setLoginStatus(msg, type) {
+        loginStatusEl.classList.remove("ok", "error");
+        if (type) loginStatusEl.classList.add(type);
+        loginStatusEl.textContent = msg;
+      }
 
       function setStatus(msg, type) {
         statusEl.classList.remove("ok", "error");
@@ -407,6 +460,44 @@
           .replaceAll("&", "&amp;")
           .replaceAll("<", "&lt;")
           .replaceAll(">", "&gt;");
+      }
+
+      function renderRoleView() {
+        loginSection.style.display = currentRole ? "none" : "grid";
+        adminSection.style.display = currentRole === "admin" ? "grid" : "none";
+        clientSection.style.display = currentRole === "client" ? "grid" : "none";
+        roleBadge.style.display = currentRole ? "inline-block" : "none";
+        logoutBtn.style.display = currentRole ? "inline-block" : "none";
+        roleBadge.textContent = currentRole ? currentRole.toUpperCase() : "";
+      }
+
+      function login() {
+        const username = (usernameEl.value || "").trim();
+        const password = (passwordEl.value || "").trim();
+
+        if (username === CREDENTIALS.admin.username && password === CREDENTIALS.admin.password) {
+          currentRole = "admin";
+          setLoginStatus("Admin login successful.", "ok");
+          renderRoleView();
+          loadDocuments();
+          return;
+        }
+        if (username === CREDENTIALS.client.username && password === CREDENTIALS.client.password) {
+          currentRole = "client";
+          setLoginStatus("Client login successful.", "ok");
+          renderRoleView();
+          return;
+        }
+
+        setLoginStatus("Invalid username or password.", "error");
+      }
+
+      function logout() {
+        currentRole = null;
+        usernameEl.value = "";
+        passwordEl.value = "";
+        setLoginStatus("You have been logged out.", "ok");
+        renderRoleView();
       }
 
       async function loadDocuments() {
@@ -435,6 +526,10 @@
       }
 
       async function upload() {
+        if (currentRole !== "admin") {
+          setStatus("Only admin can upload documents.", "error");
+          return;
+        }
         const file = fileEl.files && fileEl.files[0];
         if (!file) {
           setStatus("Please choose a .pdf, .docx, or .txt file first.", "error");
@@ -474,6 +569,10 @@
       }
 
       async function ask() {
+        if (currentRole !== "client") {
+          setAnswer("Only client can ask questions from this screen.", "error");
+          return;
+        }
         const q = (questionEl.value || "").trim();
         if (!q) {
           setAnswer("Type a question first.", "error");
@@ -513,6 +612,11 @@
       }
 
       uploadBtn.addEventListener("click", upload);
+      loginBtn.addEventListener("click", login);
+      logoutBtn.addEventListener("click", logout);
+      passwordEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") login();
+      });
       fileEl.addEventListener("change", () => {
         const file = fileEl.files && fileEl.files[0];
         fileNameEl.textContent = file ? file.name : "No file selected (.pdf, .docx, or .txt)";
@@ -523,7 +627,7 @@
         if (e.key === "Enter") ask();
       });
 
-      loadDocuments();
+      renderRoleView();
     </script>
   </body>
 </html>
